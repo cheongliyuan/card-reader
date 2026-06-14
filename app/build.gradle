@@ -54,3 +54,5 @@ dependencies {
     debugImplementation libs.androidx.compose.ui.test.manifest
     debugImplementation libs.androidx.compose.ui.tooling
 }
+
+//claude --resume e58e365c-fc46-47c6-b27b-4242a01fca56
