@@ -4,6 +4,7 @@ import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,8 +26,10 @@ import com.example.cardreader.emv.EmvReadResult
 import com.example.cardreader.emv.EmvReader
 import com.example.cardreader.emv.FIELD_55_TAGS
 import com.example.cardreader.emv.Tlv
+import com.example.cardreader.emv.postJson
 import com.example.cardreader.emv.tagName
 import com.example.cardreader.emv.toHex
+import com.example.cardreader.emv.toJson
 import com.example.cardreader.ui.theme.CardReaderTheme
 
 class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
@@ -83,11 +86,18 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
             isoDep.timeout = 5000
             val read = EmvReader(isoDep).read()
             result.value = read
-            status.value = if (read.errors.isEmpty()) {
-                "Read complete - ${read.tlvs.size} data objects"
-            } else {
-                "Read finished with ${read.errors.size} error(s)"
+            val sent = postJson(read.toJson())
+            status.value = buildString {
+                append(
+                    if (read.errors.isEmpty()) {
+                        "Read complete - ${read.tlvs.size} data objects"
+                    } else {
+                        "Read finished with ${read.errors.size} error(s)"
+                    }
+                )
+                append(if (sent) " (sent to desktop)" else " (desktop server not reachable)")
             }
+            logDump(read)
         } catch (e: Exception) {
             status.value = "Error reading card: ${e.message}"
         } finally {
@@ -96,6 +106,23 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
             } catch (_: Exception) {
             }
         }
+    }
+
+    /** Logcat lines are capped (~4000 chars), so chunk the JSON dump. */
+    private fun logDump(read: EmvReadResult) {
+        val json = read.toJson().toString(2)
+        val chunkSize = 3000
+        val chunks = (json.length + chunkSize - 1) / chunkSize
+        val delimiter = "|".repeat(300)
+        repeat(10) { Log.d("EmvDump", "") }
+        Log.d("EmvDump", delimiter)
+        for (i in 0 until chunks) {
+            val start = i * chunkSize
+            val end = minOf(start + chunkSize, json.length)
+            Log.d("EmvDump", "[${i + 1}/$chunks] ${json.substring(start, end)}")
+        }
+        Log.d("EmvDump", delimiter)
+        repeat(10) { Log.d("EmvDump", "") }
     }
 }
 
