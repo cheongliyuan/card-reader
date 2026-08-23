@@ -29,26 +29,39 @@ class EmvReader(private val isoDep: IsoDep) {
     private val errors = mutableListOf<String>()
     private val allTlvs = mutableListOf<Tlv>()
 
+    private data class SelectedAid(val aid: String, val response: ByteArray)
+
     fun read(): EmvReadResult {
         try {
             val ppseResp = exchange("SELECT PPSE", buildSelect(PPSE_NAME))
-            if (ppseResp.statusWord() != "9000") {
-                errors.add("SELECT PPSE failed: SW=${ppseResp.statusWord()}")
-                return finish()
-            }
-            val ppseTlvs = parseTlv(ppseResp.dataOnly())
-            allTlvs += ppseTlvs.flatten()
+            val selected = when (ppseResp.statusWord()) {
+                "9000" -> {
+                    val ppseTlvs = parseTlv(ppseResp.dataOnly())
+                    allTlvs += ppseTlvs.flatten()
 
-            val aid = findFirstAid(ppseTlvs) ?: run {
-                errors.add("No AID found in PPSE response")
+                    val aid = findFirstAid(ppseTlvs) ?: run {
+                        errors.add("No AID found in PPSE response")
+                        return finish()
+                    }
+                    selectAid(aid)
+                }
+
+                // Some cards/interfaces do not expose PPSE but still accept a
+                // direct SELECT AID command. Try common payment applications.
+                "6A82" -> selectKnownAid()
+
+                else -> {
+                    errors.add("SELECT PPSE failed: SW=${ppseResp.statusWord()}")
+                    null
+                }
+            } ?: run {
+                if (ppseResp.statusWord() == "6A82") {
+                    errors.add("PPSE not found (SW=6A82), and no known payment AID could be selected")
+                }
                 return finish()
             }
 
-            val selectResp = exchange("SELECT AID ($aid)", buildSelect(aid.hexToBytes()))
-            if (selectResp.statusWord() != "9000") {
-                errors.add("SELECT AID failed: SW=${selectResp.statusWord()}")
-                return finish()
-            }
+            val selectResp = selected.response
             val selectTlvs = parseTlv(selectResp.dataOnly())
             allTlvs += selectTlvs.flatten()
 
@@ -95,6 +108,25 @@ class EmvReader(private val isoDep: IsoDep) {
         val response = isoDep.transceive(command)
         log.add(ApduLog(name, command, response))
         return response
+    }
+
+    private fun selectAid(aid: String, reportFailure: Boolean = true): SelectedAid? {
+        val response = exchange("SELECT AID ($aid)", buildSelect(aid.hexToBytes()))
+        return if (response.statusWord() == "9000") {
+            SelectedAid(aid, response)
+        } else if (reportFailure) {
+            errors.add("SELECT AID failed: AID=$aid SW=${response.statusWord()}")
+            null
+        } else {
+            null
+        }
+    }
+
+    private fun selectKnownAid(): SelectedAid? {
+        for (aid in COMMON_AIDS) {
+            selectAid(aid, reportFailure = false)?.let { return it }
+        }
+        return null
     }
 
     private fun findTag(tlvs: List<Tlv>, tag: String): Tlv? =
@@ -195,5 +227,20 @@ class EmvReader(private val isoDep: IsoDep) {
     companion object {
         // "2PAY.SYS.DDF01" - the standard PPSE directory name for contactless.
         private val PPSE_NAME = "325041592E5359532E4444463031".hexToBytes()
+
+        // Used only when the card returns 6A82 for SELECT PPSE.
+        private val COMMON_AIDS = listOf(
+            "A0000000041010", // Mastercard
+            "A0000000043060", // Maestro
+            "A0000000046000", // Cirrus
+            "A0000000031010", // Visa
+            "A0000000032010", // Visa Electron
+            "A0000000032020", // V PAY
+            "A00000002501", // American Express
+            "A0000000651010", // JCB
+            "A0000001523010", // Discover
+            "A000000333010101", // UnionPay
+            "A0000005410002" // NETS
+        )
     }
 }

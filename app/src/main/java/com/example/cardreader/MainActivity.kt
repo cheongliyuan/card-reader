@@ -25,8 +25,13 @@ import androidx.compose.ui.unit.dp
 import com.example.cardreader.emv.EmvReadResult
 import com.example.cardreader.emv.EmvReader
 import com.example.cardreader.emv.FIELD_55_TAGS
+import com.example.cardreader.emv.PanComparison
+import com.example.cardreader.emv.PanValueComparison
 import com.example.cardreader.emv.Tlv
+import com.example.cardreader.emv.panComparison
+import com.example.cardreader.emv.panObservation
 import com.example.cardreader.emv.postJson
+import com.example.cardreader.emv.sortedForDump
 import com.example.cardreader.emv.tagName
 import com.example.cardreader.emv.toHex
 import com.example.cardreader.emv.toJson
@@ -128,11 +133,16 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
 
 @Composable
 fun EmvReaderScreen(status: String, result: EmvReadResult?, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
+    Column(modifier = modifier
+        .fillMaxSize()
+        .padding(16.dp)) {
         Text(text = status, style = MaterialTheme.typography.titleMedium)
         Spacer(modifier = Modifier.height(12.dp))
 
         result?.let { r ->
+            PanSummary(r.tlvs.panComparison())
+            Spacer(modifier = Modifier.height(12.dp))
+
             if (r.errors.isNotEmpty()) {
                 Text(text = "Errors", style = MaterialTheme.typography.titleSmall)
                 r.errors.forEach { Text(text = "• $it", style = MaterialTheme.typography.bodySmall) }
@@ -146,8 +156,45 @@ fun EmvReaderScreen(status: String, result: EmvReadResult?, modifier: Modifier =
             Spacer(modifier = Modifier.height(8.dp))
 
             LazyColumn {
-                items(r.tlvs) { tlv -> TlvRow(tlv) }
+                items(r.tlvs.sortedForDump()) { tlv -> TlvRow(tlv) }
             }
+        }
+    }
+}
+
+@Composable
+fun PanSummary(comparison: PanComparison) {
+    Text(text = "PAN summary", style = MaterialTheme.typography.titleSmall)
+    PanValueSummary(label = "PAN", comparison = comparison.pan)
+    PanValueSummary(label = "PAN expiry (YYMM)", comparison = comparison.expiry)
+}
+
+@Composable
+private fun PanValueSummary(label: String, comparison: PanValueComparison) {
+    val values = comparison.values.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "Not found"
+    val fields = comparison.fields.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "None"
+    val status = when {
+        comparison.differentValue -> "Different values"
+        comparison.sameValue -> "Same value"
+        comparison.fieldCount == 1 -> "Only one field found"
+        else -> "Not found"
+    }
+
+    Column(modifier = Modifier.padding(vertical = 2.dp)) {
+        Text(text = label, style = MaterialTheme.typography.bodyMedium)
+        Text(text = "Fields: $fields", style = MaterialTheme.typography.bodySmall)
+        Text(text = "Values: $values", style = MaterialTheme.typography.bodySmall)
+        Text(text = "Status: $status", style = MaterialTheme.typography.bodySmall)
+        comparison.comment?.let {
+            Text(
+                text = it,
+                color = if (comparison.differentValue) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }
@@ -156,8 +203,15 @@ fun EmvReaderScreen(status: String, result: EmvReadResult?, modifier: Modifier =
 fun TlvRow(tlv: Tlv) {
     Column(modifier = Modifier.padding(vertical = 4.dp)) {
         val suffix = if (tlv.tag in FIELD_55_TAGS) "  [55]" else ""
+        val observation = tlv.panObservation()
+        val panSuffix = when {
+            observation?.pan != null && observation.expiry != null -> "  [PAN + EXPIRY]"
+            observation?.pan != null -> "  [PAN]"
+            observation?.expiry != null -> "  [PAN EXPIRY]"
+            else -> ""
+        }
         Text(
-            text = "${tlv.tag}  ${tagName(tlv.tag)}$suffix",
+            text = "${tlv.tag}  ${tagName(tlv.tag)}$suffix$panSuffix",
             style = MaterialTheme.typography.bodyMedium
         )
         if (!tlv.constructed) {
