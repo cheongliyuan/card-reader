@@ -7,10 +7,20 @@ import java.util.Random
 /** One APDU command/response pair, kept for display/debugging. */
 data class ApduLog(val name: String, val command: ByteArray, val response: ByteArray)
 
+/** An application advertised by the card in its PPSE directory. */
+data class EmvApplication(
+    val aid: String,
+    val label: String?,
+    val priority: Int?,
+    val requiresConfirmation: Boolean
+)
+
 data class EmvReadResult(
     val log: List<ApduLog>,
     val tlvs: List<Tlv>,
-    val errors: List<String>
+    val errors: List<String>,
+    val availableApplications: List<EmvApplication> = emptyList(),
+    val selectedAid: String? = null
 )
 
 /**
@@ -28,6 +38,8 @@ class EmvReader(private val isoDep: IsoDep) {
     private val log = mutableListOf<ApduLog>()
     private val errors = mutableListOf<String>()
     private val allTlvs = mutableListOf<Tlv>()
+    private val availableApplications = mutableListOf<EmvApplication>()
+    private var selectedAid: String? = null
 
     private data class SelectedAid(val aid: String, val response: ByteArray)
 
@@ -39,7 +51,9 @@ class EmvReader(private val isoDep: IsoDep) {
                     val ppseTlvs = parseTlv(ppseResp.dataOnly())
                     allTlvs += ppseTlvs.flatten()
 
-                    val aid = findFirstAid(ppseTlvs) ?: run {
+                    val applications = findApplications(ppseTlvs)
+                    availableApplications += applications
+                    val aid = applications.firstOrNull()?.aid ?: run {
                         errors.add("No AID found in PPSE response")
                         return finish()
                     }
@@ -59,6 +73,17 @@ class EmvReader(private val isoDep: IsoDep) {
                     errors.add("PPSE not found (SW=6A82), and no known payment AID could be selected")
                 }
                 return finish()
+            }
+
+            selectedAid = selected.aid
+            if (availableApplications.none { it.aid == selected.aid }) {
+                // PPSE was unavailable, so the fallback AID is the only known application.
+                availableApplications += EmvApplication(
+                    aid = selected.aid,
+                    label = null,
+                    priority = null,
+                    requiresConfirmation = false
+                )
             }
 
             val selectResp = selected.response
@@ -102,7 +127,13 @@ class EmvReader(private val isoDep: IsoDep) {
         return finish()
     }
 
-    private fun finish() = EmvReadResult(log.toList(), allTlvs.toList(), errors.toList())
+    private fun finish() = EmvReadResult(
+        log = log.toList(),
+        tlvs = allTlvs.toList(),
+        errors = errors.toList(),
+        availableApplications = availableApplications.toList(),
+        selectedAid = selectedAid
+    )
 
     private fun exchange(name: String, command: ByteArray): ByteArray {
         val response = isoDep.transceive(command)
@@ -132,12 +163,32 @@ class EmvReader(private val isoDep: IsoDep) {
     private fun findTag(tlvs: List<Tlv>, tag: String): Tlv? =
         tlvs.flatten().firstOrNull { it.tag == tag }
 
-    private fun findFirstAid(ppseTlvs: List<Tlv>): String? {
-        val apps = ppseTlvs.flatten().filter { it.tag == "61" }
-        return apps
-            .sortedBy { findTag(it.children, "87")?.value?.firstOrNull()?.toInt() ?: Int.MAX_VALUE }
-            .firstNotNullOfOrNull { findTag(it.children, "4F")?.value?.toHex() }
-    }
+    private fun findApplications(ppseTlvs: List<Tlv>): List<EmvApplication> =
+        ppseTlvs.flatten()
+            .filter { it.tag == "61" }
+            .mapNotNull { applicationTemplate ->
+                val aid = findTag(applicationTemplate.children, "4F")?.value?.toHex()
+                    ?: return@mapNotNull null
+                val priorityIndicator = findTag(applicationTemplate.children, "87")
+                    ?.value
+                    ?.firstOrNull()
+                    ?.toInt()
+                    ?.and(0xFF)
+                EmvApplication(
+                    aid = aid,
+                    label = findTag(applicationTemplate.children, "50")
+                        ?.value
+                        ?.toString(Charsets.ISO_8859_1)
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() },
+                    priority = priorityIndicator?.and(0x0F)?.takeIf { it != 0 },
+                    requiresConfirmation = priorityIndicator?.and(0x80) == 0x80
+                )
+            }
+            .distinctBy { it.aid }
+            .sortedWith(compareBy<EmvApplication> {
+                it.priority ?: Int.MAX_VALUE
+            }.thenBy { it.aid })
 
     private fun buildSelect(name: ByteArray): ByteArray =
         byteArrayOf(0x00, 0xA4.toByte(), 0x04, 0x00, name.size.toByte()) + name + byteArrayOf(0x00)

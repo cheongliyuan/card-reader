@@ -8,19 +8,26 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.cardreader.emv.EmvReadResult
 import com.example.cardreader.emv.EmvReader
@@ -31,7 +38,7 @@ import com.example.cardreader.emv.Tlv
 import com.example.cardreader.emv.panComparison
 import com.example.cardreader.emv.panObservation
 import com.example.cardreader.emv.postJson
-import com.example.cardreader.emv.sortedForDump
+import com.example.cardreader.emv.sortedByTagName
 import com.example.cardreader.emv.tagName
 import com.example.cardreader.emv.toHex
 import com.example.cardreader.emv.toJson
@@ -140,37 +147,103 @@ fun EmvReaderScreen(status: String, result: EmvReadResult?, modifier: Modifier =
         Spacer(modifier = Modifier.height(12.dp))
 
         result?.let { r ->
-            PanSummary(r.tlvs.panComparison())
-            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "PAN summary",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, Color.White)
+                    .padding(8.dp),
+                style = MaterialTheme.typography.titleSmall,
+                textDecoration = TextDecoration.Underline
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 264.dp)
+                    .verticalScroll(rememberScrollState())
+                    .border(1.dp, Color.White)
+                    .padding(8.dp)
+            ) {
+                val comparison = r.tlvs.panComparison()
+                CardTypeSummary(r)
+                PanSummaryContent(comparison)
+                CardApplicationSummary(r)
 
-            if (r.errors.isNotEmpty()) {
-                Text(text = "Errors", style = MaterialTheme.typography.titleSmall)
-                r.errors.forEach { Text(text = "• $it", style = MaterialTheme.typography.bodySmall) }
-                Spacer(modifier = Modifier.height(12.dp))
+                if (r.errors.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(text = "Errors", style = MaterialTheme.typography.titleSmall)
+                    r.errors.forEach {
+                        Text(text = "• $it", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
 
             Text(
-                text = "EMV data objects (tags marked [55] typically map to ISO 8583 field 55):",
-                style = MaterialTheme.typography.titleSmall
+                text = "EMV data objects: ",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, Color.White)
+                    .padding(8.dp),
+                style = MaterialTheme.typography.titleSmall,
+                textDecoration = TextDecoration.Underline
             )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            LazyColumn {
-                items(r.tlvs.sortedForDump()) { tlv -> TlvRow(tlv) }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .border(1.dp, Color.White)
+                    .padding(8.dp)
+            ) {
+                items(r.tlvs.sortedByTagName()) { tlv -> TlvRow(tlv) }
             }
         }
     }
 }
 
 @Composable
-fun PanSummary(comparison: PanComparison) {
-    Text(text = "PAN summary", style = MaterialTheme.typography.titleSmall)
+private fun CardTypeSummary(read: EmvReadResult) {
+    val selected = read.availableApplications.firstOrNull { it.aid == read.selectedAid }
+    Text(
+        text = "Card type: ${selected?.label ?: "Unknown"}",
+        style = MaterialTheme.typography.bodyMedium
+    )
+}
+
+@Composable
+fun CardApplicationSummary(read: EmvReadResult) {
+    Text(text = "Available applications / schemes", style = MaterialTheme.typography.bodyMedium)
+
+    if (read.availableApplications.isEmpty()) {
+        Text(text = "None reported by card", style = MaterialTheme.typography.bodySmall)
+    } else {
+        read.availableApplications.forEach { application ->
+            val selectedText = if (application.aid == read.selectedAid) {
+                "Selected"
+            } else {
+                "Available, not selected"
+            }
+            val priorityText = application.priority?.toString() ?: "not provided"
+            Text(
+                text = "${application.label ?: "Unknown"} - $selectedText",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(text = "AID: ${application.aid}", style = MaterialTheme.typography.bodySmall)
+            Text(text = "Priority: $priorityText", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun PanSummaryContent(comparison: PanComparison) {
     PanValueSummary(label = "PAN", comparison = comparison.pan)
     PanValueSummary(label = "PAN expiry (YYMM)", comparison = comparison.expiry)
 }
 
 @Composable
-private fun PanValueSummary(label: String, comparison: PanValueComparison) {
+private fun PanValueSummary(
+    label: String,
+    comparison: PanValueComparison
+) {
     val values = comparison.values.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "Not found"
     val fields = comparison.fields.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "None"
     val status = when {
@@ -185,17 +258,22 @@ private fun PanValueSummary(label: String, comparison: PanValueComparison) {
         Text(text = "Fields: $fields", style = MaterialTheme.typography.bodySmall)
         Text(text = "Values: $values", style = MaterialTheme.typography.bodySmall)
         Text(text = "Status: $status", style = MaterialTheme.typography.bodySmall)
-        comparison.comment?.let {
-            Text(
-                text = it,
-                color = if (comparison.differentValue) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.primary
-                },
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
+        PanComparisonComment(comparison)
+    }
+}
+
+@Composable
+private fun PanComparisonComment(comparison: PanValueComparison) {
+    comparison.comment?.let {
+        Text(
+            text = it,
+            color = if (comparison.differentValue) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
+            style = MaterialTheme.typography.bodySmall
+        )
     }
 }
 

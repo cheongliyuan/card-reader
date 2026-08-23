@@ -6,6 +6,7 @@ import org.json.JSONObject
 /** Serializes a read result (TLVs, raw APDU exchange, errors) for export/logging. */
 fun EmvReadResult.toJson(): JSONObject {
     val comparison = tlvs.panComparison()
+    val selectedApplication = availableApplications.firstOrNull { it.aid == selectedAid }
     val tlvArray = JSONArray()
     val sortedTlvs = tlvs.sortedForDump()
     sortedTlvs.forEach { tlv ->
@@ -37,10 +38,27 @@ fun EmvReadResult.toJson(): JSONObject {
     val errorArray = JSONArray()
     errors.forEach { errorArray.put(it) }
 
+    val applicationsArray = JSONArray()
+    availableApplications.forEach { application ->
+        applicationsArray.put(
+            JSONObject().apply {
+                put("aid", application.aid)
+                put("label", application.label ?: "Unknown")
+                application.priority?.let { put("priority", it) }
+                put("requiresConfirmation", application.requiresConfirmation)
+                put("selected", application.aid == selectedAid)
+            }
+        )
+    }
+
     return JSONObject().apply {
         // Keep the most useful card identity fields at the top of the dump.
         put("pan", comparison.pan.toJson())
         put("panExpiry", comparison.expiry.toJson())
+        put("cardType", JSONObject().apply {
+            put("label", selectedApplication?.label ?: "Unknown")
+        })
+        put("availableApplications", applicationsArray)
         put("panComparison", JSONObject().apply {
             put("pan", comparison.pan.toJson())
             put("panExpiry", comparison.expiry.toJson())

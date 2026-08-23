@@ -68,4 +68,19 @@ class PanDataTest {
         assertEquals(listOf("5A", "57", "5F24", "50"), tlvs.sortedForDump().map { it.tag })
     }
 
+    @Test
+    fun displayFieldsSortAlphabeticallyByTagName() {
+        val tlvs = listOf(
+            Tlv("57", false, byteArrayOf()),
+            Tlv("5A", false, byteArrayOf()),
+            Tlv("50", false, byteArrayOf()),
+            Tlv("5F24", false, byteArrayOf())
+        )
+
+        assertEquals(
+            listOf("5F24", "50", "5A", "57"),
+            tlvs.sortedByTagName().map { it.tag }
+        )
+    }
+
 }

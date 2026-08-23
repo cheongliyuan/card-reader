@@ -68,3 +68,7 @@ fun parseTlv(bytes: ByteArray, offset: Int = 0, end: Int = bytes.size): List<Tlv
 /** Flattens a TLV tree into a single list (templates included) for easy display. */
 fun List<Tlv>.flatten(): List<Tlv> =
     flatMap { listOf(it) + it.children.flatten() }
+
+/** Sorts TLVs by their human-readable tag name for the on-screen data list. */
+fun List<Tlv>.sortedByTagName(): List<Tlv> =
+    sortedWith(compareBy<Tlv> { tagName(it.tag).lowercase() }.thenBy { it.tag })
